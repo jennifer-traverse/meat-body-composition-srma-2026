@@ -1,32 +1,67 @@
-# =============================================================================
-# Meat Intake and Body Composition: Systematic Review and Meta-Analysis
-# Peregoy JA, Fleming RA, Leidy HJ, Fleming SA
-# Traverse Science | 2025
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
+# META-ANALYSIS AND VISUALIZATION
+# Meat SRMA | Traverse Science | Peregoy JA, Fleming RA, Leidy HJ, Fleming SA
+# Last updated: 13 Nov 2026 (skip_plots_override: model output only for sensitivity drivers)
 #
-# This script:
-#   1. Reads the analytic dataset produced by Creation_of_Meat_Analytic_Dataset.R
-#   2. Applies final recodes and subsets the columns used in analysis
-#   3. Runs all pooled (overall) meta-analyses and produces forest plots
-#   4. Runs subgroup analyses across pre-specified moderators
-#   5. Runs influence diagnostics (leave-one-out + Cook's distance)
-#   6. Runs outlier detection (find.outliers)
-#   7. Runs publication bias tests (Egger, Begg) and produces funnel plots
-#   8. Exports all numeric results to a single Excel workbook
+# RUN ORDER: 2 of 2. Run Creation_of_Meat_Analytic_Dataset.R first.
 #
-# Input:  Meat_Analytic_Dataset.xlsx (same folder as this script)
-# Output: output/results/<timestamp>/  (created automatically inside the Github folder)
-# =============================================================================
+# PURPOSE: pooled meta-analyses, subgroup analyses, influence diagnostics,
+# outlier checks, sensitivity analyses, and publication-bias tests.
+#
+# INPUT:  data/Meat_Analytic_Dataset.xlsx (from the cleaning script)
+# OUTPUT: output/results/<YYYYMMDD-HHMM>/ (one folder per run)
+#           Main, subgroup, and sensitivity forest plots; Baujat and funnel plots
+#           Model output/All_Results.xlsx: ONE formatted workbook with sheets
+#           Notes, Overall, Subgroup_Influence, Outliers_Overall,
+#           Outliers_Subgroups, Funnel_bias, Phase_Sensitivity,
+#           Phase_Sens_Estimates, RoB_Sensitivity, RoB_Sens_Estimates,
+#           High_RoB_studies, HK_Sensitivity
+# USES:   scripts/Excel_Output_Helpers.R; dmetar (installed from GitHub)
+#
+# METHODS: meta::metagen random effects; REML tau-squared with Q-profile CI;
+# inverse-variance weights; 95% prediction intervals. Outcomes pooled when
+# k >= 2; subgroups and publication-bias tests only when k >= 6. All subgroup
+# analyses are exploratory. MD for outcomes in common units; SMD (Hedges' g)
+# for central adiposity and bone mineral density.
+#
+# KEY DECISIONS:
+#   - Time-window rule for phased trials (section 10; decided 20 Oct 2026):
+#     main analysis uses the whole trial (Poddar 2013 0-12 mo, Benassi-Evans
+#     2009 0-52 wks); Magkos 2022 maintenance phase only. Energy-balance
+#     subgroups use the separate phase rows (section 11).
+#   - Sensitivity analyses: high risk of bias excluded (section 13);
+#     weight-loss phase for the phased trials (section 13b); Hartung-Knapp
+#     intervals for outcomes with k < 5 (section 13c; decided 6 Nov 2026;
+#     plain HK, reported in Additional File 3, decided 12 Nov 2026).
+#   - Within-subject correlation sensitivity (r = 0.70 and 0.95): run by
+#     scripts/Sensitivity_Correlation.R, which sources this script with a
+#     different input dataset. Its runs go to output/correlation_sensitivity/,
+#     never output/results/. Clicking Source yourself always runs the main
+#     analysis.
+#   - Companion reports: Wells 2003 dropped for body weight; Campbell 2010
+#     dropped wherever Leidy 2007 reports the same outcome, in every
+#     analysis, including the age subgroup (section 10; changed 30 Nov 2026).
+#
+# HOW TO RUN: open Database/Meat SRMA/Meat SRMA.Rproj in RStudio, open this
+# script, and click Source. Commit to the 'internal' branch when you finish.
+# Section headers appear in the outline (Cmd+Shift+O). Dividers use #~#~ so
+# they do not create 'Untitled' outline entries.
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 0. SET WORKING DIRECTORY ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
-setwd("/Users/jenniferperegoy/Library/CloudStorage/OneDrive-SharedLibraries-TraverseScience,Inc/Internal - Documents/Projects/2024-02 Meat SRMA/Database/Github")
+# Project folder on Jenn's computer. Skipped if it does not exist (for example
+# in a public clone); then open the .Rproj or set the working directory to the
+# repository root yourself. (Changed for release v1.1.0, 1 Dec 2026.)
+project_dir <- "/Users/jenniferperegoy/Library/CloudStorage/OneDrive-SharedLibraries-TraverseScience,Inc/Internal - Documents/Projects/2024-02 Meat SRMA/Database/Meat SRMA"
+if (dir.exists(project_dir)) setwd(project_dir)
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 0. PACKAGE INSTALLATION AND LOADING ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # Helper function: install packages that are not yet installed, then load them
 Install_And_Load <- function(packages) {
@@ -46,7 +81,7 @@ Install_And_Load(c(
   "pwr", "writexl", "dplyr", "furniture", "data.table", "psych", "skimr",
   "gtsummary", "kableExtra", "magick", "multcomp", "webshot2", "gmodels",
   "corrplot", "Hmisc", "purrr", "knitr", "flextable", "scales",
-  "dmetar", "janitor", "ggsci", "paletteer"
+  "dmetar", "janitor", "ggsci", "paletteer", "openxlsx"
 ))
 
 # dmetar is not on CRAN; install from GitHub if needed
@@ -57,25 +92,37 @@ if (!requireNamespace("dmetar",  quietly = TRUE)) {
 library(dmetar)
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 1. READ DATA ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # The analytic dataset is produced by Creation_of_Meat_Analytic_Dataset.R.
 # Paths are relative to the project root; set your working directory accordingly.
+# analytic_in_path: the main analysis reads data/Meat_Analytic_Dataset.xlsx.
+# scripts/Sensitivity_Correlation.R sets analysis_input_override to a dataset
+# rebuilt with r = 0.70 or 0.95. Clicking Source yourself never sets it.
+analytic_in_path <- if (exists("analysis_input_override", inherits = TRUE)) {
+  analysis_input_override
+} else {
+  "data/Meat_Analytic_Dataset.xlsx"
+}
+if (analytic_in_path != "data/Meat_Analytic_Dataset.xlsx") {
+  message("SENSITIVITY RUN: reading ", analytic_in_path)
+}
+
 data_MA <- read_excel(
-  "data/Meat_Analytic_Dataset.xlsx",
-  sheet     = "Sheet1",
+  analytic_in_path,
+  sheet     = 1,          # first sheet (named "Analytic Dataset" since 20 Oct 2026)
   col_names = TRUE
 )
 
-# Standardise column names (lower snake_case)
+# Standardize column names (lower snake_case)
 data_MA <- data_MA %>% clean_names()
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 2. DATA PREPARATION AND RECODES ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 ## 2a. Force numeric types for all quantitative columns ####
 
@@ -267,9 +314,9 @@ meta_data$value_pct_ctrl <- paste0(
 )
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 3. DEFINE OUTCOME SUBSETS ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # Count studies per outcome and generate a named list of per-outcome data frames
 t_outcomes <- sort(table(meta_data$measure_composite), decreasing = TRUE)
@@ -304,9 +351,10 @@ data_subsets_labels <- purrr::map_dfr(
 # Assign effect type (MD or SMD) per outcome.
 # SMD (Hedges' g) is used for outcomes with heterogeneous units:
 #   central adiposity (trunk fat / abdominal fat / VAT composite),
-#   bone mineral density (site-specific measures pooled),
-#   and thigh muscle variables.
-# All other outcomes (reported in consistent units) use MD.
+#   and bone mineral density (site-specific measures pooled).
+# All other outcomes (reported in consistent units) use MD. Thigh muscle
+# cross-sectional area and density are pooled as MD of percent change
+# (pct_data_subsets_labels below), not as SMD. (Comment corrected for v1.1.0.)
 
 smd_outcomes <- c(
   "Central adiposity",
@@ -337,13 +385,27 @@ pct_data_subsets_labels <- data_subsets_labels %>%
   )
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 4. OUTPUT DIRECTORY SETUP ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # All outputs go into a timestamped folder under output/results/ so that
 # successive runs do not overwrite each other.
-output_dir             <- file.path("output/results", format(Sys.time(), "%Y%m%d-%H%M"))
+# Correlation sensitivity runs (run_label_override set by
+# scripts/Sensitivity_Correlation.R) go to a separate folder with the label in
+# the name, so Summary Forest Plots.R, which reads the newest folder in
+# output/results/, never picks one up by mistake.
+is_sensitivity_run <- exists("run_label_override", inherits = TRUE)
+results_root <- if (exists("results_root_override", inherits = TRUE)) {
+  results_root_override                       # set by other sensitivity drivers
+} else if (is_sensitivity_run) {
+  "output/correlation_sensitivity/results"
+} else {
+  "output/results"
+}
+run_folder   <- paste0(format(Sys.time(), "%Y%m%d-%H%M"),
+                       if (is_sensitivity_run) paste0("_", run_label_override) else "")
+output_dir             <- file.path(results_root, run_folder)
 output_mainexcel_dir   <- file.path(output_dir, "Model output")
 output_mainfor_dir     <- file.path(output_dir, "Main forest plots")
 output_subfor_dir      <- file.path(output_dir, "Subgroup forest plots")
@@ -353,16 +415,25 @@ output_baujat_sens_dir  <- file.path(output_dir, "Baujat plots")
 output_funnel_dir       <- file.path(output_dir, "Funnel plots")
 output_metareg_dir      <- file.path(output_dir, "Metaregression")
 
-for (d in c(output_dir, output_mainexcel_dir, output_mainfor_dir,
-            output_subfor_dir, output_mainfor_sens_dir, output_subfor_sens_dir,
-            output_baujat_sens_dir, output_funnel_dir, output_metareg_dir)) {
+# Plots. A sensitivity driver sets skip_plots_override = TRUE when it needs
+# only the model output (Jenn Peregoy, 13 Nov 2026): no forest, Baujat, or
+# funnel plots are drawn, and no plot folders are made. Every number is still
+# computed and written. Clicking Source yourself makes every plot as before.
+make_plots <- !isTRUE(get0("skip_plots_override", inherits = TRUE))
+if (!make_plots) message("Plots skipped (skip_plots_override = TRUE): model output only.")
+
+for (d in c(output_dir, output_mainexcel_dir,
+            if (make_plots) c(output_mainfor_dir, output_subfor_dir,
+                              output_mainfor_sens_dir, output_subfor_sens_dir,
+                              output_baujat_sens_dir, output_funnel_dir,
+                              output_metareg_dir))) {
   dir.create(d, recursive = TRUE, showWarnings = FALSE)
 }
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 5. HELPER FUNCTIONS ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 ## safe_round: round a value, returning NA if it cannot be coerced ####
 safe_round <- function(x, digits = 2) {
@@ -446,7 +517,7 @@ get_favor_labels <- function(outcome_name,
 }
 
 # --- check_multi_es_per_citation: flag outcomes where one study contributes
-#     more than one effect size (relevant for clustering decisions) ----------
+#     more than one effect size (relevant for clustering decisions)
 check_multi_es_per_citation <- function(df, label = NULL, verbose = TRUE) {
   if (!"citation" %in% names(df)) {
     if (verbose) message("No 'citation' column found",
@@ -483,9 +554,9 @@ dbg_log <- function(outcome, df) {
 }
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 6. BAUJAT INFLUENCE PLOT FUNCTION ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # Produces a Baujat-style plot showing each study's contribution to overall
 # heterogeneity (x-axis) against its influence on the pooled estimate (y-axis).
@@ -548,6 +619,9 @@ baujat_plot <- function(model,
   xlim <- grDevices::extendrange(bj_df$x, f = 0.12)
   ylim <- grDevices::extendrange(bj_df$y, f = 0.12)
 
+  # No drawing when plots are switched off (section 4); the table is still returned
+  if (!make_plots) return(invisible(bj_df))
+
   if (!is.null(output_dir_bauj)) {
     png_filename <- file.path(
       output_dir_bauj,
@@ -587,9 +661,9 @@ baujat_plot <- function(model,
 }
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 7. OVERALL (POOLED) META-ANALYSIS FUNCTION ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # run_metagen() fits a random-effects meta-analysis for a single outcome using
 # REML estimation, produces a forest plot (auto-trimmed), and returns a summary
@@ -673,22 +747,35 @@ run_metagen <- function(data,
     )
   }
 
-  # Fit the random-effects model (REML, Q-profile CI for tau^2)
-  metagen_fit <- metagen(
-    TE            = data_for_plot[[te_var]],
-    seTE          = data_for_plot[[se_var]],
-    studlab       = data_for_plot$citation,
-    sm            = effect_type,
-    random        = TRUE,
-    common        = FALSE,
-    method.tau       = "REML",
-    method.tau.ci    = "QP",
-    method.random.ci = "classic",
-    label.left    = "Favors Intervention",
-    label.right   = "Favors Comparator",
-    overall       = TRUE,
-    data          = data_for_plot
-  )
+  # Fit the random-effects model (REML, Q-profile CI for tau^2).
+  # If REML's Fisher scoring does not converge (it can happen when tau^2 is
+  # near zero), refit with a smaller step length and more iterations, the
+  # remedy metafor documents in help(rma). Fits that converge are unchanged.
+  # (Added 12 Nov 2026 after a sensitivity run stopped on this error.)
+  fit_once <- function(ctrl = NULL) {
+    metagen(
+      TE            = data_for_plot[[te_var]],
+      seTE          = data_for_plot[[se_var]],
+      studlab       = data_for_plot$citation,
+      sm            = effect_type,
+      random        = TRUE,
+      common        = FALSE,
+      method.tau       = "REML",
+      method.tau.ci    = "QP",
+      method.random.ci = "classic",
+      label.left    = "Favors Intervention",
+      label.right   = "Favors Comparator",
+      overall       = TRUE,
+      data          = data_for_plot,
+      control       = ctrl
+    )
+  }
+  metagen_fit <- tryCatch(fit_once(), error = function(e) {
+    if (!grepl("did not converge", conditionMessage(e))) stop(e)
+    message("REML did not converge for ", outcome_name,
+            "; refitting with stepadj = 0.5 and maxiter = 1000.")
+    fit_once(list(stepadj = 0.5, maxiter = 1000))
+  })
 
   # Auto-pad x-axis limits if not specified
   if (is.null(xlim_vals)) {
@@ -721,6 +808,8 @@ run_metagen <- function(data,
     leftlabs_use <- leftlabs_default
   }
 
+  # Forest plot, only when plots are switched on (section 4)
+  if (make_plots) {
   png_filename <- file.path(output_dir, paste0(outcome_name, "_", file_suffix, ".png"))
   message("Saving forest plot to: ", png_filename)
 
@@ -752,8 +841,8 @@ run_metagen <- function(data,
     addrow             = FALSE, addrow.overall = TRUE, addrows.below.overall = 0,
     smlab              = smlab_text, width = 6.5, fontsize = 8, xlim = xlim_vals,
     overall            = TRUE, overall.hetstat = TRUE,
-    col.diamond.random = "blue", col.diamond = "blue", col.square = "grey",
-    col.square.lines   = "grey", col.inside = "black",
+    col.diamond.random = "blue", col.diamond = "blue", col.square = "gray",
+    col.square.lines   = "gray", col.inside = "black",
     col.error          = "black", col.study = "black"
   )
   dev.off()
@@ -765,6 +854,7 @@ run_metagen <- function(data,
     img <- image_border(img, color = "white", geometry = "20x20")
     image_write(img, png_filename)
   }
+  }  # end if (make_plots)
 
   # Optionally produce a Baujat influence plot
   if (baujat) {
@@ -818,9 +908,9 @@ run_metagen <- function(data,
 }
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 8. SUBGROUP ANALYSIS FUNCTION ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # run_meta_subgroup_analysis() fits the same REML random-effects model but
 # passes a subgroup variable to metagen(). A separate forest plot is produced
@@ -874,18 +964,18 @@ run_meta_subgroup_analysis <- function(data,
     if (cluster_flag) {
       n_by_subgroup <- df %>%
         dplyr::group_by(.data[[subgroup_var]], citation) %>%
-        dplyr::summarise(n_total_study = max(n_total, na.rm = TRUE), .groups = "drop") %>%
+        dplyr::summarize(n_total_study = max(n_total, na.rm = TRUE), .groups = "drop") %>%
         dplyr::group_by(.data[[subgroup_var]]) %>%
-        dplyr::summarise(N_total = sum(n_total_study, na.rm = TRUE), .groups = "drop")
+        dplyr::summarize(N_total = sum(n_total_study, na.rm = TRUE), .groups = "drop")
       overall_N_total <- df %>%
         dplyr::group_by(citation) %>%
-        dplyr::summarise(n_total_study = max(n_total, na.rm = TRUE), .groups = "drop") %>%
-        dplyr::summarise(N_total = sum(n_total_study, na.rm = TRUE)) %>%
+        dplyr::summarize(n_total_study = max(n_total, na.rm = TRUE), .groups = "drop") %>%
+        dplyr::summarize(N_total = sum(n_total_study, na.rm = TRUE)) %>%
         dplyr::pull(N_total)
     } else {
       n_by_subgroup   <- df %>%
         dplyr::group_by(.data[[subgroup_var]]) %>%
-        dplyr::summarise(N_total = sum(n_total, na.rm = TRUE), .groups = "drop")
+        dplyr::summarize(N_total = sum(n_total, na.rm = TRUE), .groups = "drop")
       overall_N_total <- sum(df$n_total, na.rm = TRUE)
     }
   } else {
@@ -983,6 +1073,10 @@ run_meta_subgroup_analysis <- function(data,
   labels_adj2 <- c(lab$left, lab$right)
   xlab_adj    <- lab$xlab
 
+  if ("n_total" %in% names(df)) df$n_total <- as.integer(round(df$n_total))
+
+  # Subgroup forest plot, only when plots are switched on (section 4)
+  if (make_plots) {
   png_filename <- file.path(output_dir,
                             paste0(outcome_name, "_", subgroup_var, ".png"))
   message("Saving subgroup forest plot to: ", png_filename)
@@ -991,8 +1085,6 @@ run_meta_subgroup_analysis <- function(data,
       width    = plot_dim_initial[1],
       height   = plot_dim_initial[2],
       units    = "in", res = 300)
-
-  if ("n_total" %in% names(df)) df$n_total <- as.integer(round(df$n_total))
 
   forest(
     metagen_fit,
@@ -1015,8 +1107,8 @@ run_meta_subgroup_analysis <- function(data,
     sort.subgroup      = TRUE, print.subgroup.name = FALSE,
     subgroup.name      = subgroup_var, fontsize = 8,
     text.main          = paste("Subgroup analysis by", subgroup_var),
-    col.diamond.random = "blue", col.diamond = "black", col.square = "grey",
-    col.square.lines   = "grey", col.inside = "black",
+    col.diamond.random = "blue", col.diamond = "black", col.square = "gray",
+    col.square.lines   = "gray", col.inside = "black",
     col.error          = "black", col.study = "black"
   )
   dev.off()
@@ -1027,6 +1119,7 @@ run_meta_subgroup_analysis <- function(data,
     img <- image_border(img, color = "white", geometry = "20x20")
     image_write(img, png_filename)
   }
+  }  # end if (make_plots)
 
   # Per-subgroup summary tibble
   meta_summary_subgroup <- tibble(
@@ -1127,9 +1220,9 @@ run_meta_subgroup_analysis <- function(data,
 }
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 9. OUTLIER DETECTION FUNCTIONS ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # full_outlier_analysis(): uses dmetar::find.outliers() to identify studies
 # whose removal substantially changes the pooled estimate, then re-fits the
@@ -1453,23 +1546,35 @@ subgroup_outlier_analysis <- function(data,
 }
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 10. INCLUSION FILTER FUNCTIONS FOR ANALYSIS LOOPS ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
-# For the overall (pooled) analysis, each phased trial contributes one row:
-#   - Benassi-Evans 2009: weight-loss phase only (no 0-12 full-study row exists)
-#   - Poddar 2013: the full-study 0-12 month row (avoids double-counting with
-#     the separate phase rows used in energy-balance subgroup analyses)
+# Time-window rule for the phased trials (decided by Jenn Peregoy, 20 Oct 2026).
+# Each phased trial contributes ONE row to the overall analysis:
+#   - "whole_trial" (main analysis): the longest period, measured from
+#     randomization, during which meat intake differed between arms.
+#       Poddar 2013:        0-12 months  ("Weight loss + maintenance (0-12 mos)")
+#       Benassi-Evans 2009: 0-52 weeks   ("Weight loss + maintenance (0-52 wks)")
+#   - "weight_loss_phase" (sensitivity analysis, section 13b):
+#       Poddar 2013:        0-6 months   ("Weight loss (0-6 mos)")
+#       Benassi-Evans 2009: 0-12 weeks   ("Weight loss (0-12 wks)")
+# Magkos 2022 is not affected: only its weight-maintenance phase varied meat
+# intake, and its weight-loss rows are dropped in section 2b.
+
+phased_trials <- c("Benassi-Evans 2009", "Poddar 2013")
 
 restrict_main_phases <- function(df,
-                                 citations = c("Benassi-Evans 2009", "Poddar 2013")) {
-  df %>%
-    dplyr::filter(
-      !(citation %in% citations) |
-        (citation == "Benassi-Evans 2009" & energy_balance_subjects == "Weight loss") |
-        (citation == "Poddar 2013" & grepl("loss \\+ maintenance", tolower(sub_group1)))
-    )
+                                 rule      = c("whole_trial", "weight_loss_phase"),
+                                 citations = phased_trials) {
+  rule  <- match.arg(rule)
+  label <- tolower(trimws(df$sub_group1))
+  is_full_trial <- grepl("loss \\+ maintenance", label)   # whole-trial rows
+  is_wl_phase   <- grepl("^weight loss \\(", label)        # weight-loss-phase rows
+  keep <- !(df$citation %in% citations) |
+    (rule == "whole_trial"       & is_full_trial) |
+    (rule == "weight_loss_phase" & is_wl_phase)
+  df[keep %in% TRUE, , drop = FALSE]
 }
 
 # Drop citation-specific exclusions by outcome (e.g., Wells 2003 for body weight)
@@ -1483,9 +1588,12 @@ exclude_citations_by_outcome <- function(df, outcome_name,
 }
 
 # Leidy 2007 and Campbell 2010 are from the same RCT.
-# For outcomes where both appear, drop Campbell 2010 from all subgroup analyses
-# except age_status, where Leidy 2007 is dropped instead (because Campbell 2010
-# is the report relevant to the older-adult stratum).
+# For outcomes where both appear, drop Campbell 2010 from every subgroup
+# analysis, so each trial enters once and always through its primary report.
+# Change 30 Nov 2026 (decided by Jenn): the age_status subgroup used to drop
+# Leidy 2007 instead. Both reports are coded mixed-age, so the swap did not move
+# the trial to another stratum; it only replaced the full trial (Leidy, n = 54)
+# with its smaller subset (Campbell, n = 28). Only age_status rows change.
 outcomes_with_both <- names(data_subsets)[vapply(names(data_subsets), function(nm) {
   df <- data_subsets[[nm]]
   any(df$citation == "Leidy 2007") && any(df$citation == "Campbell 2010")
@@ -1501,20 +1609,18 @@ exclude_when_cooccurs <- function(df, outcome_name, outcomes_trigger,
   }
 }
 
+# subgroup_var is kept as an argument so the calls in sections 16 and 17 stay
+# unchanged; the rule is now the same for every subgroup variable.
 filter_leidy_campbell <- function(df, outcome_name, subgroup_var) {
   if (!(outcome_name %in% outcomes_with_both)) return(df)
-  if (subgroup_var == "age_status") {
-    df <- df %>% dplyr::filter(citation != "Leidy 2007")
-  } else {
-    df <- df %>% dplyr::filter(citation != "Campbell 2010")
-  }
-  df
+  df %>% dplyr::filter(citation != "Campbell 2010")
 }
 
 # Master function: apply all inclusion filters in sequence (used in every loop)
-apply_main_inclusion_filters <- function(df, outcome_name) {
+apply_main_inclusion_filters <- function(df, outcome_name,
+                                         phase_rule = "whole_trial") {
   df %>%
-    restrict_main_phases() %>%
+    restrict_main_phases(rule = phase_rule) %>%
     exclude_citations_by_outcome(outcome_name = outcome_name) %>%
     exclude_when_cooccurs(outcome_name    = outcome_name,
                           outcomes_trigger = outcomes_with_both,
@@ -1522,51 +1628,40 @@ apply_main_inclusion_filters <- function(df, outcome_name) {
 }
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 11. SUBGROUP PHASE-SELECTION FUNCTIONS ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # For energy-balance subgroup variables, Poddar 2013 and Benassi-Evans 2009
-# contribute BOTH their phase rows (so each phase lands in the correct subgroup
-# level). For all other subgroup variables, they contribute only one row each
-# (consistent with the overall analysis).
+# contribute BOTH their phase rows (weight loss and weight maintenance), so each
+# phase lands in the correct subgroup level; their whole-trial rows are dropped
+# there to avoid counting the same participants twice.
+# For all other subgroup variables, each contributes its whole-trial row only,
+# consistent with the main analysis (time-window rule, section 10).
 
 eb_subgroup_vars <- c("energy_balance_grp", "energy_balance_subjects",
                       "actual_EB_grp2", "actual_EB_grp", "actual_EB_subjects")
 
-restrict_WL_for_subgroups <- function(df, subgroup_var,
-                                      citations = c("Benassi-Evans 2009", "Poddar 2013"),
-                                      eb_var    = "sub_group1") {
+restrict_phases_for_subgroups <- function(df, subgroup_var,
+                                          citations = phased_trials) {
+  label         <- tolower(trimws(df$sub_group1))
+  is_phased     <- df$citation %in% citations
+  is_full_trial <- grepl("loss \\+ maintenance", label)
 
   if (subgroup_var %in% eb_subgroup_vars) {
-    # Keep both phase rows; drop only the full-study Poddar row (would double-count)
-    return(df %>%
-             dplyr::filter(!(citation == "Poddar 2013" &
-                               grepl("loss \\+ maintenance", tolower(sub_group1)))))
+    # Keep both phase rows; drop the whole-trial rows (would double-count)
+    keep <- !is_phased | !is_full_trial
+  } else {
+    # One row per phased trial: the whole-trial row
+    keep <- !is_phased | is_full_trial
   }
-
-  if (!eb_var %in% names(df)) return(df)
-
-  # For all other subgroup variables: one row per phased trial
-  df %>%
-    dplyr::mutate(
-      .EB             = tolower(gsub("\\s+", " ", trimws(.data[[eb_var]]))),
-      .is_WL          = (grepl("weight[- ]*loss", .EB) | grepl("\\bwl\\b", .EB)) &
-        !grepl("maintenance", .EB),
-      .is_poddar_full = citation == "Poddar 2013" & grepl("loss \\+ maintenance", .EB)
-    ) %>%
-    dplyr::filter(
-      (citation == "Poddar 2013"        & .is_poddar_full) |
-        (citation == "Benassi-Evans 2009" & .is_WL) |
-        !(citation %in% citations)
-    ) %>%
-    dplyr::select(-.EB, -.is_WL, -.is_poddar_full)
+  df[keep %in% TRUE, , drop = FALSE]
 }
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 12. MAIN ANALYSIS LOOP (OVERALL POOLED ESTIMATES) ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 main_results_list <- vector("list", length = nrow(data_subsets_labels))
 meta_models_list  <- vector("list", length = nrow(data_subsets_labels))
@@ -1598,9 +1693,9 @@ for (i in seq_len(nrow(data_subsets_labels))) {
 }
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 13. SENSITIVITY ANALYSIS: EXCLUDE HIGH RISK-OF-BIAS STUDIES ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # Re-run every overall analysis after dropping studies rated "High" overall
 # risk of bias (RoB 2.0), to assess their influence on pooled estimates.
@@ -1664,14 +1759,7 @@ rob_sensitivity_comparison <- dplyr::bind_rows(main_results_list) %>%
   ) %>%
   dplyr::arrange(Outcome)
 
-writexl::write_xlsx(
-  list(
-    Comparison_main_vs_sens = rob_sensitivity_comparison,
-    Sensitivity_estimates   = summary_sens_rob,
-    High_RoB_studies        = tibble::tibble(citation = high_rob_studies)
-  ),
-  file.path(output_mainexcel_dir, "Sens_HighRoB_excluded.xlsx")
-)
+# These tables are written as sheets of the single results workbook (section 19).
 
 # Overlay forest plot: pooled estimate "All studies" vs "High-RoB excluded"
 rob_sens_plot_df <- dplyr::bind_rows(
@@ -1687,17 +1775,17 @@ rob_sens_plot_df <- dplyr::bind_rows(
                                   levels = c("High-RoB excluded", "All studies")))
 
 rob_sens_overlay <- ggplot2::ggplot(
-  rob_sens_plot_df, ggplot2::aes(x = Effect, y = Analysis, colour = Analysis)) +
-  ggplot2::geom_vline(xintercept = 0, linetype = "dashed", colour = "grey60") +
+  rob_sens_plot_df, ggplot2::aes(x = Effect, y = Analysis, color = Analysis)) +
+  ggplot2::geom_vline(xintercept = 0, linetype = "dashed", color = "gray60") +
   ggplot2::geom_pointrange(ggplot2::aes(xmin = lo, xmax = hi),
                            linewidth = 0.6, fatten = 3) +
   ggplot2::geom_text(ggplot2::aes(label = paste0("k=", k)),
                      vjust = -1, size = 2.8, show.legend = FALSE) +
   ggplot2::facet_wrap(~ Outcome, scales = "free_x", ncol = 3) +
-  ggplot2::scale_colour_manual(values = c("All studies"       = "#2C3E50",
+  ggplot2::scale_color_manual(values = c("All studies"       = "#2C3E50",
                                           "High-RoB excluded" = "#C0392B")) +
   ggplot2::labs(
-    x       = "Pooled effect (95% CI)", y = NULL, colour = NULL,
+    x       = "Pooled effect (95% CI)", y = NULL, color = NULL,
     title   = "Sensitivity analysis: all studies vs High risk-of-bias excluded",
     caption = "Dashed line = no effect. k = number of studies pooled."
   ) +
@@ -1710,17 +1798,162 @@ rob_sens_overlay <- ggplot2::ggplot(
     strip.text       = ggplot2::element_text(face = "bold", size = 8.5)
   )
 
-ggplot2::ggsave(file.path(output_sens_rob_dir, "Sens_overlay_main_vs_HighRoB.png"),
-                rob_sens_overlay, width = 11, height = 9, dpi = 300, bg = "white")
-ggplot2::ggsave(file.path(output_sens_rob_dir, "Sens_overlay_main_vs_HighRoB.pdf"),
-                rob_sens_overlay, width = 11, height = 9)
+if (make_plots) {
+  ggplot2::ggsave(file.path(output_sens_rob_dir, "Sens_overlay_main_vs_HighRoB.png"),
+                  rob_sens_overlay, width = 11, height = 9, dpi = 300, bg = "white")
+  ggplot2::ggsave(file.path(output_sens_rob_dir, "Sens_overlay_main_vs_HighRoB.pdf"),
+                  rob_sens_overlay, width = 11, height = 9)
+}
 
 message("RoB sensitivity complete. Outputs in: ", output_sens_rob_dir)
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
+# 13b. SENSITIVITY ANALYSIS: WEIGHT-LOSS PHASE FOR PHASED TRIALS ####
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
+
+# The main analysis uses each phased trial's whole-trial change (time-window
+# rule, section 10). This sensitivity analysis re-runs every overall analysis
+# using their weight-loss phase instead:
+#   Poddar 2013 0-6 months; Benassi-Evans 2009 0-12 weeks.
+# Only outcomes these two trials report (body weight, BMI, body fat %, waist)
+# can change; the rest are re-run so the comparison table is complete.
+
+output_sens_phase_dir <- file.path(output_dir, "Sensitivity - Weight-loss phase")
+dir.create(output_sens_phase_dir, showWarnings = FALSE, recursive = TRUE)
+
+sens_phase_results_list <- vector("list", length = nrow(data_subsets_labels))
+phased_in_outcome       <- character(nrow(data_subsets_labels))
+
+for (i in seq_len(nrow(data_subsets_labels))) {
+  outcome_i <- data_subsets_labels$measure_composite[i]
+
+  df_i <- apply_main_inclusion_filters(data_subsets[[i]], outcome_i,
+                                       phase_rule = "weight_loss_phase")
+
+  # Record which phased trials contribute to this outcome (for the comparison table)
+  phased_in_outcome[i] <- paste(sort(intersect(unique(df_i$citation), phased_trials)),
+                                collapse = "; ")
+
+  dbg_log(paste0(outcome_i, " [Weight-loss phase]"), df_i)
+  if (nrow(df_i) < 2) next
+
+  res <- run_metagen(
+    data              = df_i,
+    outcome_name      = outcome_i,
+    effect_type       = data_subsets_labels$effect_type[i],
+    te_var            = data_subsets_labels$te_var[i],
+    se_var            = data_subsets_labels$se_var[i],
+    xlim_vals         = NULL,
+    smlab_text        = outcome_i,
+    file_suffix       = "Sens_WeightLossPhase",
+    baujat            = FALSE,
+    output_dir        = output_sens_phase_dir,
+    include_extra_col = data_subsets_labels$include_extra_col[i]
+  )
+
+  if (is.null(res)) next
+  sens_phase_results_list[[i]] <- res$summary
+}
+
+summary_sens_phase <- dplyr::bind_rows(sens_phase_results_list)
+
+# Side-by-side comparison: main (whole trial) vs weight-loss phase
+phase_sensitivity_comparison <- dplyr::bind_rows(main_results_list) %>%
+  dplyr::select(dplyr::any_of(keep_cols)) %>%
+  dplyr::rename_with(~ paste0(.x, "_main"), -Outcome) %>%
+  dplyr::left_join(
+    summary_sens_phase %>%
+      dplyr::select(dplyr::any_of(keep_cols)) %>%
+      dplyr::rename_with(~ paste0(.x, "_sens"), -Outcome),
+    by = "Outcome"
+  ) %>%
+  dplyr::left_join(
+    tibble::tibble(Outcome       = data_subsets_labels$measure_composite,
+                   Phased_trials = phased_in_outcome),
+    by = "Outcome"
+  ) %>%
+  dplyr::mutate(Effect_diff = round(Effect_sens - Effect_main, 3)) %>%
+  dplyr::relocate(Phased_trials, .after = Outcome) %>%
+  dplyr::arrange(Outcome)
+
+message("Weight-loss-phase sensitivity complete. Outputs in: ", output_sens_phase_dir)
+
+
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
+# 13c. SENSITIVITY ANALYSIS: HARTUNG-KNAPP INTERVALS FOR k < 5 ####
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
+
+# Decided by Jenn Peregoy, 6 Nov 2026 (Reviewer 1, comment R1.5): for outcomes
+# pooled from fewer than 5 trials, report Hartung-Knapp (HK) confidence
+# intervals as a sensitivity analysis. The main analysis is unchanged.
+#
+# Why: with few trials, the classic random-effects interval ignores the
+# uncertainty in tau-squared and can run too narrow. HK rescales the variance
+# of the pooled effect and uses a t distribution with k - 1 degrees of freedom.
+#   IntHout J, Ioannidis JPA, Borm GF. BMC Med Res Methodol. 2014;14:25.
+#
+# Plain HK is reported, without an ad hoc variance correction (decided by Jenn
+# Peregoy, 12 Nov 2026). Results go in Additional File 3, not the main text.
+# Note: plain HK can give a NARROWER interval than the classic one when the
+# trials agree closely (I-squared near 0). The HK_narrower_than_classic column
+# flags those outcomes so the supplement can say so.
+# The point estimate and tau-squared do not change; only the interval and p do.
+
+hk_k_threshold <- 5   # HK intervals are reported for outcomes with k below this
+
+hk_results_list <- list()
+
+for (i in seq_along(meta_models_list)) {
+  model_i   <- meta_models_list[[i]]
+  outcome_i <- data_subsets_labels$measure_composite[i]
+
+  # Skip outcomes that were not pooled, and outcomes with k of 5 or more
+  if (is.null(model_i) || model_i$k >= hk_k_threshold) next
+
+  # Refit on exactly the same effect sizes and SEs as the main model (section
+  # 12); only the method for the interval around the pooled effect changes
+  fit_hk <- metagen(
+    TE = model_i$TE, seTE = model_i$seTE, studlab = model_i$studlab,
+    sm = as.character(get_scalar(model_i$sm)),
+    random = TRUE, common = FALSE,
+    method.tau = "REML", method.tau.ci = "QP",
+    method.random.ci = "HK"
+  )
+
+  # One row per outcome: classic (main) interval next to the HK interval.
+  # Column suffixes (_classic, _HK) let the Excel writer shade each interval
+  # that excludes zero.
+  hk_results_list[[outcome_i]] <- tibble::tibble(
+    Outcome          = outcome_i,
+    k                = model_i$k,
+    SM               = as.character(get_scalar(model_i$sm)),
+    Effect           = safe_round(model_i$TE.random, 2),
+    I2               = safe_round(model_i$I2, 3),
+    Tau2_betw        = safe_round(model_i$tau2[1], 3),
+    CI_Lower_classic = safe_round(model_i$lower.random, 2),
+    CI_Upper_classic = safe_round(model_i$upper.random, 2),
+    P.random_classic = safe_round(model_i$pval.random, 3),
+    CI_Lower_HK      = safe_round(fit_hk$lower.random, 2),
+    CI_Upper_HK      = safe_round(fit_hk$upper.random, 2),
+    P.random_HK      = safe_round(fit_hk$pval.random, 3),
+    # TRUE when plain HK gives a narrower interval than the classic method
+    HK_narrower_than_classic =
+      (fit_hk$upper.random - fit_hk$lower.random) <
+      (model_i$upper.random - model_i$lower.random)
+  )
+}
+
+hk_sensitivity <- dplyr::bind_rows(hk_results_list) %>%
+  dplyr::arrange(dplyr::desc(k), Outcome)
+
+message("Hartung-Knapp sensitivity complete for ", nrow(hk_sensitivity),
+        " outcomes with k < ", hk_k_threshold, ".")
+
+
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 14. INFLUENCE DIAGNOSTICS (LEAVE-ONE-OUT + COOK'S DISTANCE) ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # For each outcome, we run two complementary influence diagnostics:
 #   (1) meta::metainf() - leave-one-out (LOO) analysis: re-estimates the
@@ -1863,9 +2096,9 @@ summary_influence_overall <- if (length(influence_results_list))
   dplyr::bind_rows(influence_results_list) else tibble::tibble()
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 15. OUTLIER ANALYSIS (OVERALL) ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 full_outlier_list <- list()
 k_out <- 1
@@ -1907,12 +2140,12 @@ for (i in seq_len(nrow(data_subsets_labels))) {
 }
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 16. SUBGROUP ANALYSIS LOOP ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # Subgroup variables are listed in order of their appearance in the manuscript.
-# Energy-balance variables are handled separately (see restrict_WL_for_subgroups).
+# Energy-balance variables are handled separately (see restrict_phases_for_subgroups).
 
 subgroup_vars <- c(
   "meat_type", "sex3", "obesity", "anyexercise", "age_status", "protein_matched",
@@ -1933,7 +2166,7 @@ for (j in seq_along(subgroup_vars)) {
     sg        <- subgroup_vars[j]
 
     df_i <- data_subsets[[i]] %>%
-      restrict_WL_for_subgroups(subgroup_var = sg) %>%
+      restrict_phases_for_subgroups(subgroup_var = sg) %>%
       exclude_citations_by_outcome(outcome_name = outcome_i) %>%
       filter_leidy_campbell(outcome_name = outcome_i, subgroup_var = sg)
 
@@ -1965,9 +2198,9 @@ for (j in seq_along(subgroup_vars)) {
 }
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 17. SUBGROUP OUTLIER ANALYSIS LOOP ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 subgroup_outlier_list <- list()
 k_so <- 1
@@ -1979,7 +2212,7 @@ for (j in seq_along(subgroup_vars)) {
     outcome_i <- data_subsets_labels$measure_composite[i]
 
     df_i <- data_subsets[[i]] %>%
-      restrict_WL_for_subgroups(subgroup_var = sg) %>%
+      restrict_phases_for_subgroups(subgroup_var = sg) %>%
       exclude_citations_by_outcome(outcome_name = outcome_i) %>%
       filter_leidy_campbell(outcome_name = outcome_i, subgroup_var = sg)
 
@@ -2015,9 +2248,9 @@ for (j in seq_along(subgroup_vars)) {
 }
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 18. PUBLICATION BIAS (FUNNEL PLOTS, EGGER, BEGG) ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # run_funnels_bias_export() produces a contour-enhanced funnel plot for each
 # outcome with k >= k_min studies, runs Egger's linear regression test and
@@ -2067,6 +2300,8 @@ run_funnels_bias_export <- function(main_results_list,
     }
 
     message("Running funnel + bias tests for: ", outcome_i, " (k=", k_i, ")")
+    # Funnel plot, only when plots are switched on (section 4); the tests below run either way
+    if (make_plots) {
     png_file <- file.path(output_dir, paste0(outcome_i, "_", file_suffix, ".png"))
 
     grDevices::png(filename = png_file, width = plot_dim[1], height = plot_dim[2],
@@ -2085,7 +2320,7 @@ run_funnels_bias_export <- function(main_results_list,
       }
       if (isTRUE(add_trimfill) && k_i >= 4) {
         tf <- try(meta::trimfill(model_i), silent = TRUE)
-        if (!inherits(tf, "try-error")) points(tf$TE, tf$seTE, pch = 21, col = "grey40")
+        if (!inherits(tf, "try-error")) points(tf$TE, tf$seTE, pch = 21, col = "gray40")
       }
     }, finally = {
       try(grDevices::dev.off(), silent = TRUE)
@@ -2098,8 +2333,9 @@ run_funnels_bias_export <- function(main_results_list,
       img <- magick::image_border(img, color = "white", geometry = "20x20")
       magick::image_write(img, path = png_file)
     }
+    }  # end if (make_plots)
 
-    # Egger's test (linear regression of standardised effect on precision)
+    # Egger's test (linear regression of standardized effect on precision)
     eg_int <- eg_se <- eg_p <- NA_real_
     eg <- try(meta::metabias(model_i, method.bias = "linreg", plotit = FALSE), silent = TRUE)
     if (!inherits(eg, "try-error")) {
@@ -2166,9 +2402,8 @@ run_funnels_bias_export <- function(main_results_list,
     dplyr::arrange(Outcome)
 
   if (nrow(bias_summary) > 0) {
-    out_xlsx <- file.path(output_dir, excel_name)
-    writexl::write_xlsx(bias_summary, out_xlsx)
-    message("Bias summary written to: ", out_xlsx)
+    # Written as the Funnel_bias sheet of the single results workbook (section 19)
+    message("Bias summary computed for ", nrow(bias_summary), " outcomes.")
   } else {
     message("No eligible outcomes (k >= ", k_min, ") for bias tests.")
   }
@@ -2186,9 +2421,9 @@ bias_summary <- run_funnels_bias_export(
 )
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 19. EXPORT ALL NUMERIC RESULTS TO EXCEL ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 summary_main_outcomes <- dplyr::bind_rows(main_results_list)
 
@@ -2208,23 +2443,61 @@ summary_outliers_overall  <- if (length(full_outlier_list))
 summary_outliers_subgroup <- if (length(subgroup_outlier_list))
   dplyr::bind_rows(subgroup_outlier_list) else tibble::tibble()
 
+## 19a. Formatted workbook writer ####
+# write_formatted_workbook() and check_xlsx_integrity() live in
+# scripts/Excel_Output_Helpers.R (shared with the cleaning script).
+source("scripts/Excel_Output_Helpers.R")
+
+## 19b. Write the single results workbook ####
 xlsx_path <- file.path(output_mainexcel_dir, "All_Results.xlsx")
 
-writexl::write_xlsx(
+results_notes <- tibble::tibble(
+  Item = c("Run folder", "Run date", "Input dataset",
+           "Within-subject correlation", "Time-window rule",
+           "Sensitivity: weight-loss phase", "Sensitivity: high risk of bias",
+           "Sensitivity: Hartung-Knapp", "Shading"),
+  Description = c(
+    output_dir,
+    format(Sys.time(), "%Y-%m-%d %H:%M"),
+    analytic_in_path,
+    # Read from the dataset itself, so each run documents the r it used.
+    # Only "Within2" rows (change computed from baseline and follow-up) use r;
+    # rows with a trial-reported change keep the trial's own SD.
+    paste0("r = ", paste(sort(unique(stats::na.omit(
+             data_MA$correlation[data_MA$comparison %in% "Within2"]))),
+             collapse = ", "),
+           " (pre-post correlation used for change-score SDs computed from baseline and follow-up values)"),
+    "Main analysis uses the whole-trial change for phased trials: Poddar 2013 0-12 months, Benassi-Evans 2009 0-52 weeks. Magkos 2022 weight-maintenance phase only.",
+    "Phase_Sensitivity: Poddar 2013 0-6 months and Benassi-Evans 2009 0-12 weeks instead.",
+    paste0("RoB_Sensitivity: excludes studies rated High overall risk of bias (",
+           paste(high_rob_studies, collapse = ", "), ")."),
+    paste0("HK_Sensitivity: outcomes with k < ", hk_k_threshold,
+           ". Classic interval (main analysis) next to the Hartung-Knapp interval (no ad hoc correction). Point estimates unchanged. HK_narrower_than_classic = TRUE where HK gives the narrower interval."),
+    "Shaded cells: 95% CI excludes zero (p < 0.05), or Egger/Begg p < 0.05. A reading aid only; interpret estimate, interval, and exact p together."
+  )
+)
+
+write_formatted_workbook(
   list(
-    Overall            = summary_main_outcomes,
-    Subgroup_Influence = summary_subgroup_and_influence,
-    Outliers_Overall   = summary_outliers_overall,
-    Outliers_Subgroups = summary_outliers_subgroup,
-    Funnel_bias        = bias_summary,
-    RoB_Sensitivity    = rob_sensitivity_comparison
+    Overall              = summary_main_outcomes,
+    Subgroup_Influence   = summary_subgroup_and_influence,
+    Outliers_Overall     = summary_outliers_overall,
+    Outliers_Subgroups   = summary_outliers_subgroup,
+    Funnel_bias          = bias_summary,
+    Phase_Sensitivity    = phase_sensitivity_comparison,
+    Phase_Sens_Estimates = summary_sens_phase,
+    RoB_Sensitivity      = rob_sensitivity_comparison,
+    RoB_Sens_Estimates   = summary_sens_rob,
+    High_RoB_studies     = tibble::tibble(citation = high_rob_studies),
+    HK_Sensitivity       = hk_sensitivity
   ),
-  path = xlsx_path
+  path  = xlsx_path,
+  notes = results_notes
 )
 
 message("All results written to: ", normalizePath(xlsx_path))
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # END OF SCRIPT ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#

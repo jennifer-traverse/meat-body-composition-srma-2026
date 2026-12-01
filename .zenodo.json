@@ -1,6 +1,6 @@
 {
   "title": "meat-body-composition-srma-2026: R scripts and dataset for systematic review and meta-analysis of meat consumption and body composition outcomes in adults",
-  "description": "R scripts and dataset supporting the systematic review and meta-analysis evaluating the effects of meat consumption on body size, composition, and skeletal muscle outcomes in adults. Includes data cleaning scripts, pooled meta-analyses, subgroup analyses, sensitivity analyses, publication bias assessments, and all associated figures.",
+  "description": "R scripts and dataset supporting the systematic review and meta-analysis evaluating the effects of meat consumption on body size, composition, and skeletal muscle outcomes in adults. Includes data cleaning scripts, pooled meta-analyses, subgroup analyses, sensitivity analyses, publication bias assessments, and all associated figures. Version v1.1.0 reproduces the revised manuscript (peer-review revision, December 2026); v1.0.0 reproduces the version first submitted.",
   "creators": [
     {
       "name": "Peregoy, Jennifer A.",
@@ -13,7 +13,7 @@
     },
     {
       "name": "Leidy, Heather J.",
-      "affiliation": "Traverse Science",
+      "affiliation": "The University of Texas at Austin",
       "orcid": "0009-0001-7154-9960"
     },
     {
@@ -37,5 +37,6 @@
   "license": "cc-by-4.0",
   "upload_type": "software",
   "access_right": "open",
-  "language": "eng"
+  "language": "eng",
+  "version": "v1.1.0"
 }

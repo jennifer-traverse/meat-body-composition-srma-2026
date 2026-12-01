@@ -32,3 +32,13 @@ Thumbs.db
 
 # Output files you do not want tracked
 output/
+
+# ---- Added 20 Oct 2026 (internal branch workflow) ----
+# Scratch space for experiments; never tracked
+sandbox/
+# Local safety copies made before edits (see backup naming rule)
+backups/
+# Figures written by the figure scripts (regenerated on demand)
+figures/
+# Office lock files
+~$*

@@ -1,40 +1,76 @@
-# =============================================================================
-# Meat Intake and Body Composition: Systematic Review and Meta-Analysis
-# Peregoy JA, Fleming RA, Leidy HJ, Fleming SA
-# Traverse Science | 2025
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
+# DATA CLEANING AND HARMONIZATION: builds the analytic dataset
+# Meat SRMA | Traverse Science | Peregoy JA, Fleming RA, Leidy HJ, Fleming SA
+# Last updated: 30 Nov 2026 (thigh CSA cm^2 to mm^2 factor, section 2d)
 #
-# This script reads the raw extraction database, cleans and standardises the
-# data, calculates within-group change scores and between-group effect sizes
-# (MD, SMD via metafor::escalc), and writes the analytic dataset used by
-# Analysis_Meat_SRMA.R.
+# RUN ORDER: 1 of 2. Run this before Analysis_Meat_SRMA.R.
 #
-# Input:  Meat_Extraction_Database.xlsx (same folder as this script)
-#           Sheet "Group Data"   -- group-level outcome measurements
-#           Sheet "Review Data"  -- study-level characteristics
-#           Sheet "Comparators"  -- intervention vs. comparator group pairings
+# PURPOSE: reads the extraction database, cleans and standardizes the data,
+# calculates within-group change scores and between-group effect sizes
+# (MD and SMD via metafor::escalc), and writes the analytic dataset.
 #
-# Output: Meat_Analytic_Dataset.xlsx (written to the same folder)
+# INPUT:  ../Meat BW database.xlsx (master database, read-only; never re-saved)
+#           Sheet 'Group Data'  : group-level outcome measurements
+#           Sheet 'Review Data' : study-level characteristics
+#           Sheet 'Comparators' : intervention vs. comparator pairings
+#         In the public release the master is not shipped; the script falls
+#         back to data/Meat_Extraction_Database.xlsx (section 1).
+#         ../Meat_RoB_Reaudit_R1.xlsx : revised RoB 2 ratings (section 1a;
+#           internal only; the public extraction database already holds them)
+# OUTPUT: data/Meat_Analytic_Dataset.xlsx (generated; never edit by hand)
+# USES:   scripts/Excel_Output_Helpers.R (formatted Excel writer)
+#         scripts/RoB_Reaudit_Helpers.R (R1 risk of bias re-audit, section 1a)
 #
-# Key analytic decisions documented in-line:
-#   - IQR-to-SD conversion:  SD = (Q3 - Q1) / 1.35
-#   - 95% CI-to-SD conversion: SD = sqrt(n) * |UL - LL| / 3.92
-#   - Median-to-mean transformation: mean = (Q1 + median + Q3) / 3
-#   - Within-subject correlation: r = 0.85 (imputed; see manuscript Methods)
-#   - Yamashita 1998 hip circumference SD: delta method (first-order Taylor expansion)
-#   - Daly/Formica/Griffin/Mitchell T1 values: reconstructed from reported % change
-# =============================================================================
+# KEY DECISIONS (each documented where it is applied):
+#   - Risk of bias (decided 19 Nov 2026): revised RoB 2 ratings from the R1
+#     re-audit replace the master's ratings in memory (section 1a). This sets
+#     overall_ro_b, which defines the high risk of bias sensitivity analysis.
+#     Magkos 2022 moves from Low to High overall.
+#   - Analysis population (decided 12 Nov 2026): completers (observed data)
+#     wherever a trial reports both ITT and completers. Griffin 2013 switched
+#     from ITT to its 12-month completers in section 1b; Magkos 2022 already
+#     completers.
+#   - IQR to SD: SD = (Q3 - Q1) / 1.35; median to mean: (Q1 + median + Q3) / 3
+#     (Wan X, et al. BMC Med Res Methodol. 2014;14:135)
+#   - 95% CI to SD: SD = sqrt(n) x |UL - LL| / 3.92 (Cochrane Handbook, ch. 6)
+#   - Within-subject correlation r = 0.85 imputed for SD of change
+#     (midpoint of the observed 0.70 to 0.99 range; manuscript Methods).
+#     Set once in section 0b (within_r). The correlation sensitivity analysis
+#     (r = 0.70 and 0.95) is run by scripts/Sensitivity_Correlation.R and
+#     never overwrites data/Meat_Analytic_Dataset.xlsx (added 11 Nov 2026).
+#   - Units: lb to kg x (1/2.205); in to cm x 2.54; thigh CSA cm^2 to mm^2 x 100 (2d)
+#   - Yamashita 1998 hip circumference SD: delta method (section 3)
+#   - Daly, Formica, Griffin, Mitchell: T1 rebuilt from reported % change
+#   - Poddar 2013 0-6 month SEs taken from Table 2, the same analysis as its
+#     6-12 and 0-12 month rows (section 2c; decided 20 Oct 2026)
+#   - Phased trials, time-window rule (decided 20 Oct 2026): the main analysis
+#     uses the longest period from randomization during which meat intake
+#     differed. This script builds the Benassi-Evans 2009 whole-trial row
+#     (0-52 wks, section 5d-2), drops the Magkos 2022 full-study row (only its
+#     maintenance phase varied meat), and sets window-specific durations
+#     (section 18). Poddar 2013 reports its 0-12 month change directly.
+#
+# HOW TO RUN: open Database/Meat SRMA/Meat SRMA.Rproj in RStudio, open this
+# script, and click Source. Commit to the 'internal' branch when you finish.
+# Section headers appear in the outline (Cmd+Shift+O). Dividers use #~#~ so
+# they do not create 'Untitled' outline entries.
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 0. SET WORKING DIRECTORY ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
-setwd("/Users/jenniferperegoy/Library/CloudStorage/OneDrive-SharedLibraries-TraverseScience,Inc/Internal - Documents/Projects/2024-02 Meat SRMA/Database/Github")
+# Project folder on Jenn's computer. Skipped if it does not exist (for example
+# in a public clone); then open the .Rproj or set the working directory to the
+# repository root yourself. (Changed for release v1.1.0, 1 Dec 2026.)
+project_dir <- "/Users/jenniferperegoy/Library/CloudStorage/OneDrive-SharedLibraries-TraverseScience,Inc/Internal - Documents/Projects/2024-02 Meat SRMA/Database/Meat SRMA"
+if (dir.exists(project_dir)) setwd(project_dir)
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 0. PACKAGES ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 Install_And_Load <- function(packages) {
   not_installed <- packages[!(packages %in% installed.packages()[, "Package"])]
@@ -51,31 +87,119 @@ Install_And_Load(c(
   "vcd", "cowplot", "ggExtra", "viridis", "stringr", "meta", "metafor",
   "pwr", "writexl", "dplyr", "furniture", "data.table", "psych", "skimr",
   "gtsummary", "kableExtra", "magick", "webshot2", "corrplot", "Hmisc",
-  "purrr", "knitr", "flextable", "janitor"
+  "purrr", "knitr", "flextable", "janitor", "openxlsx"
 ))
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
+# 0b. ANALYSIS SETTINGS: WITHIN-SUBJECT CORRELATION ####
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
+
+# within_r is the pre-post correlation used to compute the SD of change for
+# every change score built from baseline and follow-up values (section 6 sets
+# it on each row; the escalc() calls in section 9 use it). The main analysis
+# uses r = 0.85, the midpoint of the observed 0.70 to 0.99 range (manuscript
+# Methods).
+#
+# Correlation sensitivity analysis (added 11 Nov 2026): when
+# scripts/Sensitivity_Correlation.R runs this script, it sets
+# within_r_override to 0.70 or 0.95. The rebuilt dataset is then written to
+# output/correlation_sensitivity/, so the main analytic dataset in data/ is
+# never overwritten. When you click Source yourself, no override exists and
+# r = 0.85 is used.
+
+within_r <- if (exists("within_r_override", inherits = TRUE)) within_r_override else 0.85
+
+# Stop early unless within_r is a single correlation strictly between 0 and 1
+stopifnot(is.numeric(within_r), length(within_r) == 1, within_r > 0, within_r < 1)
+
+# Main run writes to data/; a sensitivity run writes to output/ with r in the
+# file name (for example Meat_Analytic_Dataset_r070.xlsx for r = 0.70).
+# Other sensitivity drivers (for example scripts/Sensitivity_ITT_PP.R) set
+# analytic_out_path_override so their datasets also stay out of data/.
+is_main_r <- isTRUE(all.equal(within_r, 0.85))
+analytic_out_path <- if (exists("analytic_out_path_override", inherits = TRUE)) {
+  analytic_out_path_override
+} else if (is_main_r) {
+  "data/Meat_Analytic_Dataset.xlsx"
+} else {
+  file.path("output/correlation_sensitivity",
+            sprintf("Meat_Analytic_Dataset_r%03d.xlsx", round(within_r * 100)))
+}
+
+# Guard: only the plain main run may write the main analytic dataset
+if (analytic_out_path == "data/Meat_Analytic_Dataset.xlsx" &&
+    (exists("group_data_override_fn", inherits = TRUE) ||
+     exists("griffin_population_override", inherits = TRUE))) {
+  stop("A sensitivity override is set, so this run must not write data/Meat_Analytic_Dataset.xlsx.")
+}
+
+# Say clearly in the console when this is not the main run
+if (!is_main_r) {
+  message("SENSITIVITY RUN: within-subject correlation r = ", within_r,
+          ". Writing to ", analytic_out_path, "; the main dataset is untouched.")
+}
+
+
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 1. READ DATA ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
+
+# Which database to read:
+#   - Internal (Traverse) copy: the master database one folder up. It is the single
+#     original. Read-only: never re-save it from R (openxlsx corrupts it).
+#   - Public release (GitHub/Zenodo): the master is not shipped, so fall back to the
+#     public export in data/, which is generated from the master at each release.
+db_path <- if (file.exists("../Meat BW database.xlsx")) {
+  "../Meat BW database.xlsx"
+} else {
+  "data/Meat_Extraction_Database.xlsx"
+}
 
 data_outcomes <- read_excel(
-  "data/Meat_Extraction_Database.xlsx",
+  db_path,
   sheet     = "Group Data",
   col_names = TRUE
 )
 data_review <- read_excel(
-  "data/Meat_Extraction_Database.xlsx",
+  db_path,
   sheet     = "Review Data",
   col_names = TRUE
 )
 data_comp <- read_excel(
-  "data/Meat_Extraction_Database.xlsx",
+  db_path,
   sheet     = "Comparators",
   col_names = TRUE
 )
 
-# Standardise column names to lower snake_case across all three sheets
+## 1c. Percent women per publication, for the sex subgroup ####
+# Added 1 Dec 2026 (decided by Jenn): the sex subgroup uses the same grouping as
+# Figure 2B (Tableau field "Sex", built from "% Women"): less than 40% women =
+# mostly male; 40% to 60% = balanced; more than 60% = mostly female; no data =
+# not reported. Percent women is read from the Group Data rows whose
+# "Measure, Cleaned" is "Female" and averaged across the publication's groups
+# (for example Magkos 2022: 62% and 54%, mean 58%, balanced). The master is
+# only read here, never changed. Murphy 2012 has no such rows (not reported).
+sex_raw <- data_outcomes
+names(sex_raw) <- janitor::make_clean_names(names(sex_raw))
+pct_women_tbl <- sex_raw %>%
+  dplyr::filter(tolower(trimws(measure_cleaned)) == "female") %>%
+  dplyr::mutate(value_converted = suppressWarnings(as.numeric(value_converted))) %>%
+  dplyr::group_by(citation) %>%
+  dplyr::summarize(pct_women = mean(value_converted, na.rm = TRUE), .groups = "drop")
+rm(sex_raw)
+
+## 1a. Risk of bias re-audit (R1, Reviewer 1 comment R1.4) ####
+# Added 19 Nov 2026. The re-audit revised Domain 1 for the publications
+# originally rated Low in that domain, and Domains 2 and 3 for Magkos 2022
+# (single rater, JAP). The helper writes the revised ratings into the Review
+# Data columns in memory and recomputes the overall rating for re-audited
+# trials; it prints every rating that changed. The master is never changed.
+# Must run before clean_names(), because the helper uses the raw column names.
+source("scripts/RoB_Reaudit_Helpers.R")
+data_review <- apply_rob_reaudit(data_review, find_rob_reaudit_file())
+
+# Standardize column names to lower snake_case across all three sheets
 data_outcomes <- data_outcomes %>% clean_names()
 data_comp     <- data_comp     %>% clean_names()
 data_review   <- data_review   %>% clean_names()
@@ -83,10 +207,107 @@ data_review   <- data_review   %>% clean_names()
 # Keep only primary comparisons in the Comparators sheet
 data_comp <- data_comp %>% filter(primary_comparison == "Y")
 
+# Sensitivity hook (added 12 Nov 2026): a sensitivity driver can swap Group
+# Data values in memory before any cleaning, for example
+# scripts/Sensitivity_ITT_PP.R, which replaces per-protocol values with ITT
+# values or the reverse. The master database itself is never changed. When you
+# click Source yourself, no override exists and nothing happens here.
+if (exists("group_data_override_fn", inherits = TRUE)) {
+  data_outcomes <- group_data_override_fn(data_outcomes)
+  message("SENSITIVITY RUN: Group Data values replaced by group_data_override_fn().")
+}
 
-# =============================================================================
+
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
+# 1b. ANALYSIS POPULATION: GRIFFIN 2013 COMPLETERS ####
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
+
+# Decision (Jenn Peregoy and Stephen Fleming, 12 Nov 2026; Reviewer 1, R1.3):
+# when a trial reports both an intention-to-treat (ITT) and a completers
+# analysis, the main analysis uses observed (available-case) outcome data,
+# that is, completers. This matches what 11 of the 13 trials contribute.
+# Imputation-based results are used only where a trial reports nothing else
+# (Sayer 2017, baseline carried forward). Rule set during revision, after
+# review of each trial's reported analyses.
+#
+# Only Griffin 2013 and Magkos 2022 report both. Magkos 2022 is already
+# entered as completers (Table 3, "PP") in the database. Griffin 2013 is
+# entered as ITT ("All participants", last observation carried forward), so
+# its 0-12 month change rows are replaced here by the 12-month completers from
+# the same table. The master database is not changed.
+#
+# Source: Griffin HJ, et al. Diabetes Obes Metab. 2013;15:572-5, Table 2,
+# "12 month completers": HP n = 21, HC n = 15. The table reports the LOSS from
+# baseline as mean (95% CI); the database stores changes, so each value and CI
+# limit is negated, as in the existing rows.
+# Assumption: completers' baseline values are not reported, so the
+# all-participant baseline rows (n = 36, 35) are kept as T0.
+#
+# The ITT/PP sensitivity driver (scripts/Sensitivity_ITT_PP.R) sets
+# griffin_population_override = "ITT" to keep the original ITT rows. When you
+# click Source yourself, the completers are used.
+
+griffin_population <- if (exists("griffin_population_override", inherits = TRUE)) {
+  griffin_population_override
+} else {
+  "completers"
+}
+stopifnot(griffin_population %in% c("completers", "ITT"))
+
+# 12-month completer values from Table 2 (loss from baseline, with 95% CI)
+griffin_completers <- tibble::tribble(
+  ~group_id, ~measure_reported,        ~n, ~loss, ~ci_lo, ~ci_hi,
+  "HP diet", "Body weight",            21,   9.6,    3.8,   15.4,
+  "HC diet", "Body weight",            15,   4.1,    0.7,    7.6,
+  "HP diet", "Loss of initial weight", 21,   9.8,    3.9,   15.7,
+  "HC diet", "Loss of initial weight", 15,   4.6,    0.6,    8.5,
+  "HP diet", "Waist circumference",    21,   7.9,    3.8,   12.0,
+  "HC diet", "Waist circumference",    15,   2.4,    0.3,    4.5,
+  "HP diet", "Lean mass",              21,   0.9,   -0.2,    2.1,
+  "HC diet", "Lean mass",              15,   0.3,   -0.6,    1.1,
+  "HP diet", "Loss of initial fat",    21,  16.4,    5.5,   27.3,
+  "HC diet", "Loss of initial fat",    15,  10.3,    2.8,   17.8,
+  "HP diet", "Fat mass",               21,   8.3,    3.1,   13.4,
+  "HC diet", "Fat mass",               15,   4.2,    1.1,    7.3,
+  "HP diet", "Total body fat",         21,   4.9,    1.4,    8.4,
+  "HC diet", "Total body fat",         15,   2.8,    0.4,    5.1,
+  "HP diet", "Abdominal fat",          21,   5.8,    1.8,    9.8,
+  "HC diet", "Abdominal fat",          15,   3.0,   -0.1,    6.0
+)
+
+if (griffin_population == "completers") {
+  # Group Data value columns are read as text, so new values are written as
+  # text (units are unchanged, so converted columns get the same values)
+  as_txt <- function(x) format(x, digits = 15, trim = TRUE)
+  for (j in seq_len(nrow(griffin_completers))) {
+    r <- griffin_completers[j, ]
+    i <- which(data_outcomes$citation == "Griffin 2013" &
+                 data_outcomes$comparison == "Within" &
+                 data_outcomes$sub_group1 == "All participants" &
+                 suppressWarnings(as.numeric(data_outcomes$time)) == 12 &
+                 data_outcomes$group_id == r$group_id &
+                 data_outcomes$measure_reported == r$measure_reported)
+    # Stop if the database layout changed and a row is no longer found once
+    if (length(i) != 1) stop("Griffin 2013 row not matched exactly once: ",
+                             r$group_id, " / ", r$measure_reported)
+    data_outcomes$n[i] <- r$n
+    data_outcomes$value[i]           <- as_txt(-r$loss)
+    data_outcomes$value_converted[i] <- as_txt(-r$loss)
+    data_outcomes$lower[i]           <- as_txt(-r$ci_lo)
+    data_outcomes$lower_converted[i] <- as_txt(-r$ci_lo)
+    data_outcomes$upper[i]           <- as_txt(-r$ci_hi)
+    data_outcomes$upper_converted[i] <- as_txt(-r$ci_hi)
+  }
+  message("Griffin 2013: 12-month completers used (", nrow(griffin_completers),
+          " change rows replaced).")
+} else {
+  message("Griffin 2013: ITT rows used (sensitivity run).")
+}
+
+
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 2. INITIAL CLEANING OF GROUP DATA ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 ## 2a. Remove rows that cause downstream merging problems ####
 # Haub 2002:    time == -3 is a pre-run-in timepoint, not a valid baseline
@@ -137,9 +358,86 @@ data_review[, review_num_cols] <- lapply(data_review[, review_num_cols],
                                          as.numeric)
 
 
-# =============================================================================
+## 2c. Poddar 2013 weight-loss phase: use Table 2 standard errors ####
+# What: replace the 0-6 month SEs (and the SDs derived from them) for weight,
+#       waist, and body fat % with the values from the paper's Table 2.
+# Why:  these rows were extracted from Table 1 (paired t tests within each arm),
+#       but BMI and every 6-12 and 0-12 month row come from Table 2 (MANOVA
+#       comparing the arms). The main analysis uses Poddar's 0-12 month rows,
+#       which exist only in Table 2. Using Table 2 for the 0-6 month rows too means
+#       the weight-loss-phase sensitivity analysis changes ONLY the time window,
+#       not the variance source. Table 2 SEs also reproduce the paper's reported
+#       between-group p values. Point estimates are identical in both tables.
+# Decision: Jenn Peregoy, 20 Oct 2026.
+# Source: Poddar KH, et al. Appetite. 2013;71:379-387, Table 2.
+# Conversions match the database: lb to kg x (1/2.205); in to cm x 2.54.
+poddar_t2_se <- tibble::tribble(
+  ~group_id,       ~measure_cleaned,      ~se_t2, ~to_metric,
+  "Meat diet",     "Body weight",         3.11,   1 / 2.205,
+  "Mushroom diet", "Body weight",         3.15,   1 / 2.205,
+  "Meat diet",     "Waist circumference", 0.36,   2.54,
+  "Mushroom diet", "Waist circumference", 0.37,   2.54,
+  "Meat diet",     "Body fat",            0.99,   1,
+  "Mushroom diet", "Body fat",            1.01,   1,      # same in both tables
+  "Meat diet",     "BMI",                 0.76,   1,      # already Table 2
+  "Mushroom diet", "BMI",                 0.77,   1       # already Table 2
+) %>%
+  dplyr::mutate(citation = "Poddar 2013", sub_group1 = "Weight loss (0-6 mos)")
+
+# Join on study, phase, arm, and outcome so no other study can match
+data_outcomes <- data_outcomes %>%
+  dplyr::left_join(poddar_t2_se,
+                   by = c("citation", "sub_group1", "group_id", "measure_cleaned")) %>%
+  dplyr::mutate(
+    fix_t2          = !is.na(se_t2),
+    # SD = SE x sqrt(n); lower/upper = value -/+ SD, as the database rows were entered
+    se              = dplyr::if_else(fix_t2, se_t2, se),
+    sd              = dplyr::if_else(fix_t2, se_t2 * sqrt(n), sd),
+    lower           = dplyr::if_else(fix_t2, value - sd, lower),
+    upper           = dplyr::if_else(fix_t2, value + sd, upper),
+    se_converted    = dplyr::if_else(fix_t2, se_t2 * to_metric, se_converted),
+    sd_converted    = dplyr::if_else(fix_t2, se_t2 * to_metric * sqrt(n), sd_converted),
+    lower_converted = dplyr::if_else(fix_t2, value_converted - sd_converted, lower_converted),
+    upper_converted = dplyr::if_else(fix_t2, value_converted + sd_converted, upper_converted)
+  )
+
+# Check: exactly 8 rows should have been updated (4 outcomes x 2 arms)
+stopifnot(sum(data_outcomes$fix_t2) == 8)
+data_outcomes <- data_outcomes %>% dplyr::select(-se_t2, -to_metric, -fix_t2)
+
+
+## 2d. Thigh muscle CSA: correct the cm^2 to mm^2 conversion factor ####
+# What: recompute the converted columns of thigh muscle cross-sectional area
+#       rows reported in cm^2, using a factor of 100 (1 cm^2 = 100 mm^2).
+# Why:  the master's Conversions sheet uses a factor of 10 for these rows, so
+#       their converted values are 10 times too small. The master is read only,
+#       so the correction is made here. Supplementary Table 4 lists the
+#       correct factor (100).
+# Effect: none on the analysis. The pooled thigh CSA outcome uses the percent
+#       change each trial reported (section 13). The cm^2 rows (Formica 2020
+#       baseline; Haub 2002 baseline and week 12) do not enter the analytic
+#       dataset. The fix keeps the converted columns correct for reuse.
+# Decision: Jenn Peregoy, 30 Nov 2026.
+
+# Flag the affected rows: thigh CSA reported in cm^2 (absolute or change)
+csa_cm2 <- data_outcomes$measure_cleaned == "Thigh muscle cross-sectional area" &
+  data_outcomes$unit %in% c("cm^2", "cm^2, change-in")
+csa_cm2[is.na(csa_cm2)] <- FALSE
+
+# Check: the master holds at most 6 such rows (Formica 2020 x 2, Haub 2002 x 4)
+message("Thigh CSA rows converted from cm^2 to mm^2 (x 100): ", sum(csa_cm2))
+stopifnot(sum(csa_cm2) <= 6)
+
+# Recompute each converted column from its reported column (x 100)
+for (col in c("value", "se", "sd", "lower", "upper")) {
+  data_outcomes[[paste0(col, "_converted")]][csa_cm2] <-
+    data_outcomes[[col]][csa_cm2] * 100
+}
+
+
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 3. IMPUTE YAMASHITA 1998 HIP CIRCUMFERENCE SD ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # Yamashita 1998 did not report hip circumference SD directly; it was derived
 # from the reported waist circumference and waist-to-hip ratio values using a
@@ -196,9 +494,9 @@ data_outcomes <- data_outcomes %>%
   dplyr::select(-sd_hip_calc, -sd_hip_calc_converted)
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 4. VARIANCE CONVERSIONS ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 ## 4a. IQR → SD ####
 # Formula: SD = (Q3 - Q1) / 1.35  (Wan et al. 2014)
@@ -282,9 +580,9 @@ data_outcomes <- data_outcomes %>%
   dplyr::select(-sd_clean, -n_clean, -sd_conv_clean)
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 5. RESHAPE TO WIDE FORMAT (BASELINE + FOLLOW-UP ON SAME ROW) ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # Studies with multiple follow-up timepoints: keep BOTH the midpoint and the
 # endpoint so that each phase can contribute a separate row to the analysis.
@@ -395,8 +693,28 @@ data_change_mid_to_end <- special_mid %>%
             multiple = "all") %>%
   filter(!is.na(time_t1))
 
+## 5d-2. Benassi-Evans 2009: baseline (T0) to endpoint (T2), whole trial ####
+# Time-window rule (decided by Jenn Peregoy, 20 Oct 2026): for phased trials,
+# the main analysis uses the longest period, measured from randomization, during
+# which meat intake differed between arms. The weight-loss phase is a sensitivity
+# analysis.
+#   - Benassi-Evans 2009: the diets continued from week 12 to week 52 and protein
+#     intake still differed at week 52 (Table IV: 124.3 vs 91.6 g/day, P < 0.001),
+#     so the whole-trial change (weeks 0-52) is the main comparison.
+#     Source: Benassi-Evans B, et al. Mutagenesis. 2009;24:271-277.
+#   - Magkos 2022 is NOT included here: meat intake varied only in its
+#     weight-maintenance phase, so that phase alone is its whole comparison.
+#   - Poddar 2013 reports its 0-12 month change directly (Group Data rows), so it
+#     needs no reconstruction here.
+data_change_full <- min_by_group %>%
+  filter(citation == "Benassi-Evans 2009") %>%
+  left_join(special_end %>% filter(citation == "Benassi-Evans 2009"),
+            by = c(by_keys, "unit_t0" = "unit_t1"), multiple = "all") %>%
+  filter(!is.na(time_t1))
+
 ## 5e. Combine and label phases ####
-data_change_all <- bind_rows(data_change_baseline, data_change_mid_to_end) %>%
+data_change_all <- bind_rows(data_change_baseline, data_change_mid_to_end,
+                             data_change_full) %>%
   distinct() %>%
   rename(measure_reported = measure_reported.x) %>%
   dplyr::select(-measure_reported.y)
@@ -409,12 +727,12 @@ data_change_all <- data_change_all %>%
     TRUE ~ sub_group1
   ))
 
-# Drop rows spanning the full study period (T0=0 to T2=endpoint) for phased trials;
-# these are handled as two separate phase rows above
+# Drop the Magkos 2022 full-study row (T0=0 to T2=endpoint): only its
+# weight-maintenance phase varied meat intake. Benassi-Evans 2009 keeps its
+# full-study row (0-52 wks) as the main comparison; see section 5d-2.
 data_change_all <- data_change_all %>%
   filter(
-    !(citation == "Magkos 2022"        & time_t0 == 0  & time_t1 == 21),
-    !(citation == "Benassi-Evans 2009" & time_t0 == 0  & time_t1 == 52)
+    !(citation == "Magkos 2022"        & time_t0 == 0  & time_t1 == 21)
   )
 
 # Write specific phase labels
@@ -428,6 +746,10 @@ data_change_all <- data_change_all %>%
       "Weight loss (0-12 wks)",
     citation == "Benassi-Evans 2009" & time_t0 == 12 & time_t1 == 52 ~
       "Weight maintenance (12-52 wks)",
+    # Label matches Poddar's full-study row so the analysis script can select
+    # both with one rule: grepl("loss \\+ maintenance", ...)
+    citation == "Benassi-Evans 2009" & time_t0 == 0  & time_t1 == 52 ~
+      "Weight loss + maintenance (0-52 wks)",
     TRUE ~ sub_group1
   ))
 
@@ -438,9 +760,9 @@ data_change_all <- data_change_all %>%
              measure_cleaned == "Thigh muscle cross-sectional area"))
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 6. RECONSTRUCT ABSOLUTE T1 VALUES FOR STUDIES REPORTING % CHANGE ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # Daly 2014, Formica 2020, Griffin 2013, and Mitchell 2021 reported within-group
 # % changes (or absolute changes from baseline) rather than follow-up means.
@@ -591,19 +913,23 @@ data_change_all <- data_change_all %>%
              !measure_subdomain %in% c("Muscles", "Bones"))) %>%
   bind_rows(data_daly_change)
 
-# Set within-subject correlation for all change-score calculations
-# r = 0.85 (empirically derived from included outcomes; see Methods)
-data_change_all <- data_change_all %>% mutate(correlation = 0.85)
+# Set the within-subject correlation for all change-score calculations.
+# within_r comes from section 0b: 0.85 in the main analysis, 0.70 or 0.95 in
+# the correlation sensitivity analysis (scripts/Sensitivity_Correlation.R).
+data_change_all <- data_change_all %>% mutate(correlation = within_r)
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 7. CALCULATE PERCENT CHANGE AND SD OF PERCENT CHANGE ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # % change = (T1 - T0) / T0 * 100
 # SD of % change using the propagation-of-error formula:
 #   SD_pct = sqrt(SD_T0^2 + SD_T1^2 - 2 * r * SD_T0 * SD_T1) / T0 * 100
-# r = 0.90 is used here (conservative choice; gives largest SD_pct)
+# r = within_r (section 0b), the same correlation used for every pooled change
+# score. Until 12 Nov 2026 this step used r = 0.90; aligned to within_r by
+# Jenn's decision so the whole pipeline uses one value. These percent-change
+# SDs feed the md_pct_* and hedgesg_pct_* columns.
 
 data_change_all <- data_change_all %>%
   mutate(
@@ -618,24 +944,24 @@ data_change_all <- data_change_all %>%
       (value_converted_t1 - value_converted_t0) / value_converted_t0 * 100,
       NA_real_
     ),
-    # SD of % change at r = 0.90 (used in the primary analysis)
-    sd_pct_change_r90 = ifelse(
+    # SD of % change at r = within_r (0.85 in the main analysis)
+    sd_pct_change_r = ifelse(
       !is.na(sd_t0) & !is.na(sd_t1) & value_t0 != 0,
-      sqrt(sd_t0^2 + sd_t1^2 - 2 * 0.90 * sd_t0 * sd_t1) / value_t0 * 100,
+      sqrt(sd_t0^2 + sd_t1^2 - 2 * within_r * sd_t0 * sd_t1) / value_t0 * 100,
       NA_real_
     ),
-    sd_pct_change_converted_r90 = ifelse(
+    sd_pct_change_converted_r = ifelse(
       !is.na(sd_converted_t0) & !is.na(sd_converted_t1) & value_converted_t0 != 0,
       sqrt(sd_converted_t0^2 + sd_converted_t1^2 -
-             2 * 0.90 * sd_converted_t0 * sd_converted_t1) / value_converted_t0 * 100,
+             2 * within_r * sd_converted_t0 * sd_converted_t1) / value_converted_t0 * 100,
       NA_real_
     )
   )
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 8. PAIR INTERVENTION AND CONTROL GROUPS ON THE SAME ROW ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # Create a unique group identifier combining index, group_id, sub_group1, and
 # analytical_population to handle multi-arm trials and subgroups unambiguously
@@ -700,7 +1026,7 @@ data_MA <- data_MA %>%
     lower_int_t1 = lower_converted_t1, upper.int_t1 = upper_converted_t1,
     unit_int_t1  = unit_converted_t1,
     pct_change_int    = pct_change_converted,
-    sd_pct_change_int = sd_pct_change_converted_r90
+    sd_pct_change_int = sd_pct_change_converted_r
   ) %>%
   dplyr::select(!c(
     value_t0, sd_t0, se_t0, n_t0, lower_t0, upper_t0, range_type_t0,
@@ -710,7 +1036,7 @@ data_MA <- data_MA %>%
     range_type_t1, value_converted_t1, sd_converted_t1, se_converted_t1,
     lower_converted_t1, upper_converted_t1, unit_converted_t1,
     source.y, source.x, pct_change_converted, pct_change,
-    sd_pct_change_r90, sd_pct_change_converted_r90
+    sd_pct_change_r, sd_pct_change_converted_r
   ))
 
 ## 8d. Merge control group data ####
@@ -733,7 +1059,7 @@ data_MA <- data_MA %>%
     lower_ctrl_t1 = lower_converted_t1, upper.ctrl_t1 = upper_converted_t1,
     unit_ctrl_t1  = unit_converted_t1,
     pct_change_ctrl    = pct_change_converted,
-    sd_pct_change_ctrl = sd_pct_change_converted_r90
+    sd_pct_change_ctrl = sd_pct_change_converted_r
   ) %>%
   dplyr::select(!c(
     value_t0, sd_t0, se_t0, n_t0, lower_t0, upper_t0, range_type_t0,
@@ -743,7 +1069,7 @@ data_MA <- data_MA %>%
     value_converted_t1, sd_converted_t1, se_converted_t1,
     lower_converted_t1, upper_converted_t1, unit_converted_t1,
     study_design.y, pct_change_converted, pct_change,
-    sd_pct_change_r90, sd_pct_change_converted_r90
+    sd_pct_change_r, sd_pct_change_converted_r
   ))
 
 ## 8e. Clean up duplicate suffix columns from joins ####
@@ -776,9 +1102,9 @@ data_MA <- data_MA %>%
   )
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 9. CALCULATE WITHIN-GROUP CHANGE SCORES USING escalc() ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # metafor::escalc(measure = "MC") computes the mean change (T1 - T0) and its
 # variance, accounting for the within-subject correlation r = 0.85.
@@ -866,9 +1192,9 @@ data_MA <- data_MA %>%
   filter(comparison == "Summary")
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 10. RECONSTRUCT COMBINED LONG DATASET WITH WITHIN-GROUP CHANGE ROWS ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # Extract the calculated control-group change rows and reshape to match
 # the column structure of data_outcomes so they can be stacked
@@ -964,9 +1290,9 @@ data_combined_all <- data_combined_all %>%
   )
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 11. CALCULATE % CHANGE FOR STUDIES REPORTING ONLY WITHIN-GROUP CHANGES ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # Daly 2014, Formica 2020, Griffin 2013, Mitchell 2021, Poddar 2013, and Sayer 2017
 # reported within-group change values directly. We need % change and its SD to
@@ -1019,15 +1345,16 @@ change_with_pct <- change_df %>%
     ),
     sd_pct_change = ifelse(
       !is.na(baseline_sd) & !is.na(sd_converted) & baseline_value != 0,
+      # r = within_r (section 0b); was 0.90 until 12 Nov 2026
       sqrt(baseline_sd^2 + sd_converted^2 -
-             2 * 0.90 * baseline_sd * sd_converted) / baseline_value * 100,
+             2 * within_r * baseline_sd * sd_converted) / baseline_value * 100,
       NA_real_
     )
   ) %>%
   filter(!is.na(pct_change)) %>%
   dplyr::select(row_id, pct_change, sd_pct_change)
 
-# Merge back using row_id, prioritising newly calculated values
+# Merge back using row_id, prioritizing newly calculated values
 data_combined_all <- data_combined_all %>%
   left_join(change_with_pct, by = "row_id") %>%
   mutate(
@@ -1037,9 +1364,9 @@ data_combined_all <- data_combined_all %>%
   dplyr::select(-ends_with(".x"), -ends_with(".y"), -row_id)
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 12. PREPARE WITHIN-GROUP DATASET FOR MD/SMD CALCULATION ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # Filter to rows containing within-group change values (both originally
 # reported "Within" rows and the computed "Within2" rows from Section 9),
@@ -1182,9 +1509,9 @@ data_MD <- data_MD %>%
   )
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 13. ASSIGN REPORTED % CHANGE VALUES FOR MUSCLE AND BONE OUTCOMES ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # Formica 2020, Daly 2014, and Haub 2002 reported muscle/bone outcomes as
 # % change directly. These are used in place of the calculated values.
@@ -1218,9 +1545,9 @@ data_MD <- data_MD %>%
   )
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 14. CALCULATE BETWEEN-GROUP EFFECT SIZES (MD, SMD) ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 ## 14a. Mean difference in absolute change (MD) ####
 data_MD2 <- metafor::escalc(
@@ -1284,7 +1611,7 @@ data_MD2 <- data_MD2 %>%
   ) %>%
   dplyr::select(-yi, -vi)
 
-## 14c. Standardised mean difference -- absolute (Hedges' g) ####
+## 14c. Standardized mean difference -- absolute (Hedges' g) ####
 data_MD2 <- metafor::escalc(
   measure = "SMD",
   data    = data_MD2,
@@ -1315,7 +1642,7 @@ data_MD2 <- data_MD2 %>%
   dplyr::select(-yi, -vi) %>%
   filter(measure_domain == "Outcome")   # drop any Beta-coefficient rows
 
-## 14d. Standardised mean difference -- percent change (Hedges' g_pct) ####
+## 14d. Standardized mean difference -- percent change (Hedges' g_pct) ####
 data_MD2 <- metafor::escalc(
   measure = "SMD",
   data    = data_MD2,
@@ -1347,9 +1674,9 @@ data_MD2 <- data_MD2 %>%
   filter(measure_domain == "Outcome")
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 15. FINAL EXCLUSIONS AND DUPLICATE HANDLING ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # Remove rows with duplicate or ambiguous unit representations
 # and non-included citations (Iglay 2009, Canfi 2011, Murphy 2014 excluded at
@@ -1373,9 +1700,9 @@ data_MD3 <- data_MD2 %>%
   )
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 16. AGGREGATE BONE MINERAL DENSITY (Daly 2014) ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # Daly 2014 reported BMD at three sites (femoral neck, lumbar spine, total hip).
 # These are aggregated into a single row using inverse-variance weighting for
@@ -1391,8 +1718,10 @@ bmd_sites <- c(
 bmd_data_filtered <- data_MD3 %>%
   filter(citation == "Daly 2014", measure_cleaned %in% bmd_sites)
 
+# dplyr::summarize is written out in full: Hmisc (loaded in section 0, after
+# dplyr) has its own summarize() that masks dplyr's and needs a "by" argument.
 bmd_aggregated <- bmd_data_filtered %>%
-  summarise(
+  dplyr::summarize(
     # Inverse-variance weighted pooled MD across the three BMD sites
     md_agg = {
       valid <- !is.na(MD_bg) & !is.na(MD_se_bg)
@@ -1482,9 +1811,9 @@ data_MD3_agg <- bind_rows(data_MD3, bmd_aggregated) %>%
   arrange(index)
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 17. MERGE STUDY-LEVEL REVIEW VARIABLES ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # Remove the weight-loss row for Magkos 2022 from Review Data (only the
 # weight-maintenance phase is included in the meta-analysis) and the
@@ -1497,11 +1826,13 @@ data_review2 <- data_review %>%
 
 # Create a join key for Poddar 2013 and Benassi-Evans 2009 so that each sub_group1 phase row 
 # inherits the correct study-level covariates from the Review Data sheet.
-# The full-study Poddar row (0-12 mos) reuses the weight-loss review record;
-# it carries study-level covariates and is later relabelled in the analysis script.
+# The full-study rows (Poddar 0-12 mos, Benassi-Evans 0-52 wks) reuse the
+# weight-loss review record to carry study-level covariates. Their duration is
+# corrected in section 18, and their energy-balance label is relabelled there.
 data_MD3_agg <- data_MD3_agg %>%
   mutate(energy_balance_key = case_when(
     citation == "Poddar 2013" & grepl("0-12", sub_group1)                                          ~ "Weight loss",
+    citation == "Benassi-Evans 2009" & grepl("0-52", sub_group1)                                   ~ "Weight loss",
     citation %in% c("Poddar 2013", "Benassi-Evans 2009") & grepl("Weight loss", sub_group1)        ~ "Weight loss",
     citation %in% c("Poddar 2013", "Benassi-Evans 2009") & grepl("Weight maintenance", sub_group1) ~ "Weight maintenance",
     TRUE ~ NA_character_
@@ -1534,15 +1865,48 @@ data_MD4 <- data_MD3_agg %>%
   )
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 18. RECODES AND DERIVED VARIABLES ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # Duration
 data_MD4$max_intervention_length_days <- as.numeric(data_MD4$max_intervention_length_days)
+
+# Window-specific duration for the phased trials. The Review Data sheet holds one
+# length per review record, but each phase row covers a different window. Set the
+# length to the window each row actually measures, so the duration subgroup and
+# Table 3 reflect the analyzed comparison.
+#   Benassi-Evans 2009 (Mutagenesis 2009): 12-wk weight loss, maintenance to 52 wks.
+#   Poddar 2013 (Appetite 2013): 6-month weight loss, 6-month maintenance.
+#   The database stores Poddar's full trial as 360 days; 6 months = 180 days.
+data_MD4 <- data_MD4 %>%
+  mutate(max_intervention_length_days = case_when(
+    citation == "Benassi-Evans 2009" & grepl("0-52",  sub_group1) ~ 364,  # 52 wks
+    citation == "Benassi-Evans 2009" & grepl("12-52", sub_group1) ~ 280,  # 40 wks
+    citation == "Benassi-Evans 2009" & grepl("0-12",  sub_group1) ~ 84,   # 12 wks
+    citation == "Poddar 2013"        & grepl("0-12",  sub_group1) ~ 360,  # 12 mos
+    citation == "Poddar 2013"        & grepl("6-12",  sub_group1) ~ 180,  # 6 mos
+    citation == "Poddar 2013"        & grepl("0-6",   sub_group1) ~ 180,  # 6 mos
+    TRUE ~ max_intervention_length_days
+  ))
 data_MD4$duration <- ifelse(data_MD4$max_intervention_length_days < 120,
                             "< 120 days", ">= 120 days")
 data_MD4$duration_weeks <- round(data_MD4$max_intervention_length_days / 7, 0)
+
+# Intervention duration in weeks, per phase, for the phased trials. This column
+# comes straight from the Review Data sheet (days / 7, one value per review
+# record), so before this step every phase row of a phased trial carried the
+# same value (Benassi-Evans 12 weeks, Poddar 51.4 weeks) whatever window the
+# row measures. Recompute it from the window-specific length set above, so it
+# agrees with max_intervention_length_days on every row. Not used in any model;
+# it ships in the public analytic dataset, so it should be right.
+# Added 16 Nov 2026 (Jenn Peregoy).
+data_MD4 <- data_MD4 %>%
+  dplyr::mutate(intervention_duration_weeks = dplyr::if_else(
+    citation %in% c("Benassi-Evans 2009", "Poddar 2013"),
+    max_intervention_length_days / 7,
+    as.numeric(intervention_duration_weeks)
+  ))
 
 # Exercise
 data_MD4$anyexercise <- ifelse(data_MD4$exercise %in% c("Both", "Cardio", "Resistance"),
@@ -1551,12 +1915,17 @@ data_MD4$resistance  <- ifelse(data_MD4$exercise %in% c("Both", "Resistance"),
                                "Yes", "No")
 
 # Sex
+# Changed 1 Dec 2026 (decided by Jenn): sex3 now follows Figure 2B, using
+# pct_women from section 1c. Before, it was built from the Review Data "Sex"
+# field (F and Majority F = Female; M = Male; Mixed = Mixed), which grouped
+# Formica 2020, Li 2016, and Magkos 2022 differently from Figure 2B.
 data_MD4 <- data_MD4 %>%
+  dplyr::left_join(pct_women_tbl, by = "citation") %>%
   mutate(sex3 = case_when(
-    sex %in% c("F", "Majority F") ~ "Female",
-    sex == "M"                    ~ "Male",
-    sex == "Mixed"                ~ "Mixed",
-    TRUE ~ "Other"
+    is.na(pct_women)  ~ "Not reported",
+    pct_women < 40    ~ "Mostly male",
+    pct_women <= 60   ~ "Balanced",
+    TRUE              ~ "Mostly female"
   ))
 
 # BMI category
@@ -1612,11 +1981,15 @@ data_MD4 <- data_MD4 %>%
   ))
 
 # Energy balance of subjects (intended)
+# The master labels trials without an energy target either "No intent" or, since
+# 17 Nov 2026 (relabeled for the Figure 2 legend), "No energy target". Both mean the
+# same thing, so both are coded "No intent" here; downstream scripts expect that value.
 data_MD4 <- data_MD4 %>%
   mutate(energy_balance_subjects = case_when(
     intended_energy_balance_of_subjects == "Weight loss"        ~ "Weight loss",
     intended_energy_balance_of_subjects == "Weight maintenance" ~ "Weight maintenance",
-    intended_energy_balance_of_subjects == "No intent"          ~ "No intent",
+    intended_energy_balance_of_subjects %in% c("No intent",
+                                               "No energy target") ~ "No intent",
     TRUE ~ "Other"
   ))
 
@@ -1649,8 +2022,10 @@ data_MD4 <- data_MD4 %>%
 # Study-specific energy balance reclassifications (phase-level corrections)
 data_MD4 <- data_MD4 %>%
   mutate(energy_balance_subjects = case_when(
-    citation == "Benassi-Evans 2009" & time == "12"               ~ "Weight loss",
-    citation == "Benassi-Evans 2009" & time == "52"               ~ "Weight maintenance",
+    # Benassi-Evans keyed on sub_group1, not time: the 12-52 and 0-52 rows both end at week 52
+    citation == "Benassi-Evans 2009" & grepl("0-52",  sub_group1) ~ "Weight loss and maintenance",
+    citation == "Benassi-Evans 2009" & grepl("12-52", sub_group1) ~ "Weight maintenance",
+    citation == "Benassi-Evans 2009" & grepl("0-12",  sub_group1) ~ "Weight loss",
     citation == "Poddar 2013"        & grepl("0-12", sub_group1)  ~ "Weight loss and maintenance",
     citation == "Poddar 2013"        & grepl("6-12", sub_group1)  ~ "Weight maintenance",
     citation == "Poddar 2013"        & grepl("0-6",  sub_group1)  ~ "Weight loss",
@@ -1675,9 +2050,9 @@ data_MD4 <- data_MD4 %>%
   ))
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 19. RENAME DIETARY INTAKE COLUMNS TO SHORTER NAMES ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 data_MD4 <- data_MD4 %>%
   rename(
@@ -1719,9 +2094,9 @@ data_MD4 <- data_MD4 %>%
   )
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 20. CREATE COMPOSITE OUTCOME VARIABLE ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
 # Map individual measure names to composite categories used in the analysis.
 # Central adiposity pools trunk fat mass, abdominal fat, and VAT.
@@ -1744,16 +2119,26 @@ data_MD4 <- data_MD4 %>%
   ))
 
 
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 # 21. WRITE ANALYTIC DATASET ####
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
 
-write_xlsx(data_MD4, "data/Meat_Analytic_Dataset.xlsx")
+# Written with the shared Excel helper (scripts/Excel_Output_Helpers.R): styled,
+# frozen header row, readable widths, and an integrity check after saving.
+# Numbers are left unformatted (IDs and years must not show decimals); full
+# precision is stored, and the analysis script reads the first sheet.
+# analytic_out_path is set in section 0b: data/ for the main run, output/ for a
+# correlation sensitivity run. Create the folder first if it does not exist.
+source("scripts/Excel_Output_Helpers.R")
+dir.create(dirname(analytic_out_path), recursive = TRUE, showWarnings = FALSE)
+write_formatted_workbook(list(`Analytic Dataset` = data_MD4),
+                         path           = analytic_out_path,
+                         format_numbers = FALSE)
 
-message("Analytic dataset written to: Meat_Analytic_Dataset.xlsx")
+message("Analytic dataset written to: ", analytic_out_path, " (r = ", within_r, ")")
 message(paste("Rows:", nrow(data_MD4), "| Columns:", ncol(data_MD4)))
 
-# =============================================================================
-# END OF SCRIPT
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
+# END OF SCRIPT ####
 # NOTE: Meat_Analytic_Dataset.xlsx is the sole input for Analysis_Meat_SRMA.R
-# =============================================================================
+#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#~#
